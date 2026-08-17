@@ -1,0 +1,8 @@
+{
+  "train_images": "../dataset/train/imgs",
+  "train_masks": "../dataset/train/masks",
+  "val_images": "../dataset/valid/imgs",
+  "val_masks": "../dataset/valid/masks",
+  "test_images": "../dataset/test/imgs",
+  "test_masks": "../dataset/test/masks"
+}

@@ -1,0 +1,45 @@
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local environments
+.venv/
+venv/
+env/
+.env
+.env.*
+
+# Experiment outputs
+/runs/
+/runs-*/
+/outputs/
+/checkpoints/
+/predictions/
+/logs/
+*.log
+
+# Model weights and large generated arrays
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.onnx
+*.npy
+*.npz
+
+# Datasets and local pretrained assets
+/dataset/
+/data/
+/pretrained/
+/teacher/
+
+# macOS / editor noise
+.DS_Store
+.vscode/
+.idea/
