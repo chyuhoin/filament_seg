@@ -11,9 +11,9 @@ python scripts/train_experiment.py --config configs/baselines/unet.json
 
 ## 当前状态
 
-- `configs/` 保存每个实验的 JSON 配置；训练入口不写模型专属逻辑。
+- `configs/` 保存分割与预训练实验的 JSON 配置；训练入口不写模型专属逻辑。
 - `filament_seg/` 是运行时包，包含数据集、模型、loss、metric 和训练循环。
-- `runs/`、`runs-old/`、checkpoint、预测 mask、数据集和本地预训练权重不会提交到 git。
+- `runs/`、`pretrain_runs/`、`runs-old/`、checkpoint、预测 mask、数据集和本地预训练权重不会提交到 git。
 - ConvNeXt U-Net 当前实验出现了 0 IoU 的背景塌缩现象，原因还没有完全定位，
   因此先作为未完成实验保留，不把它当成有效改进结论。
 
@@ -70,6 +70,21 @@ pip install -r requirements.txt
 `train_images`、`train_masks`、`val_images`、`val_masks`、`test_images`、
 `test_masks` 字段即可。
 
+自监督预训练只需要无标注图像，不读取 mask。默认目录是：
+
+```text
+../unlabeled/
+  train/
+    imgs/
+  valid/
+    imgs/
+```
+
+`MambaRestorationDataset` 在线生成轻到中等强度的模糊、Gaussian/Poisson
+噪声、亮度/对比度扰动、矩形遮挡和条带遮挡，返回
+`(corrupted_image, clean_image)`。当前保留完整日面、不执行裁剪；验证集的随机扰动
+按图片固定，保证每轮 `val_loss` 可比较。该流程不使用 AI 生成图像。
+
 ## 实验配置
 
 | 目标 | 配置文件 | 说明 |
@@ -81,9 +96,17 @@ pip install -r requirements.txt
 | Swin-UNet | `configs/improvements/swin_unet.json` | 纯监督 Swin-UNet 分割。 |
 | Swin-UNet + MAE | `configs/improvements/swin_unet_mae_finetune.json` | 加载兼容的 Swin-MAE 编码器权重再微调。 |
 | Mamba-UNet | `configs/improvements/mamba_unet.json` | 轻量方向扫描 Mamba-UNet，当前为纯监督版本。 |
+| Mamba restoration 预训练 | `configs/pretraining/mamba_restoration.json` | 无标注太阳图像的 corrupted-to-clean 自监督预训练。 |
+| Mamba restoration 微调 | `configs/improvements/mamba_unet_restoration_finetune.json` | 加载 restoration encoder 与 bottleneck 后做监督分割。 |
 | Attention U-Net | `configs/improvements/attention_unet.json` | 带 gated skip connection 的 Attention U-Net。 |
 | ConvNeXt U-Net | `configs/improvements/convnext_unet.json` | 当前保留为待诊断实验，已有运行出现背景塌缩。 |
 | Failed attempts | `configs/failed_attempts/*.json` | 保留 AMAE/NoR-MAE teacher 蒸馏尝试，便于复盘。 |
+
+预训练 corruption 的逐字段中文解释见
+`configs/pretraining/README.zh-CN.md`；紧贴配置结构的注释版见
+`configs/pretraining/mamba_restoration.annotated.jsonc`，该 `.jsonc` 只供阅读，
+不能作为训练输入。泽尼克光学像差方案见
+`docs/zernike_aberration_pretraining.md`，目前只有设计文档，尚未接入代码。
 
 ## 常用命令
 
@@ -91,6 +114,29 @@ pip install -r requirements.txt
 
 ```bash
 python scripts/train_experiment.py --config configs/improvements/mamba_unet.json
+```
+
+Mamba 图像恢复预训练：
+
+```bash
+python scripts/pretrain_mamba_restoration.py \
+  --config configs/pretraining/mamba_restoration.json
+```
+
+从 `latest.pth` 断点续训时，`--epochs` 表示目标总 epoch 数：
+
+```bash
+python scripts/pretrain_mamba_restoration.py \
+  --config configs/pretraining/mamba_restoration.json \
+  --resume pretrain_runs/mamba_restoration/latest.pth \
+  --epochs 200
+```
+
+预训练完成后，用同一个分割入口加载 encoder 与 bottleneck：
+
+```bash
+python scripts/train_experiment.py \
+  --config configs/improvements/mamba_unet_restoration_finetune.json
 ```
 
 CPU smoke test。需要有可访问的数据目录，主要用于确认配置、导入和训练循环能跑通：
@@ -140,6 +186,12 @@ IoU 口径是按图像计算 IoU 后取平均，更适合当前这类前景极�
 loss 由 BCE、Dice 和 Focal 组合而成；权重主要用于尺度校准，调整前建议先看
 `docs/loss_balance.md`。
 
+预训练输出写到 `pretrain_runs/<experiment_name>/`，同样包含
+`resolved_config.json`、`history.csv`、`latest.pth`、`best.pth` 和
+`summary.json`。其中 `best.pth` 按最低 validation restoration loss 保存，
+`samples/` 定期保存 clean/corrupted/reconstruction 三联样例。恢复 loss 会在
+`history.csv` 中同时记录 L1、Sobel、Laplacian 的 raw 与 weighted 分量。
+
 ## 当前本地结果
 
 下面是当前本地 `runs/` 中已有 `summary.json` 的一轮结果，仓库不会提交这些运行产物。数值用于说明当前实验背景，不代表最终论文表格。
@@ -156,12 +208,15 @@ loss 由 BCE、Dice 和 Focal 组合而成；权重主要用于尺度校准，�
 
 以上所有实验均使用自制数据增强和优化后的 IoU，与数据集论文里的结果不能直接对比。数据集提出者的论文里给到 U-Net 的 IoU 是0.69左右，没有使用数据增强。
 
-## 下一步方向
+## 自监督预训练方向
 
 短期重点是给 `mamba_unet` 做自监督预训练，因为实验已经证明 Swin-MAE 的粗粒度
 patch 重建有问题。更合理的路线是让 Mamba encoder 在无标注太阳图像上学习高分辨率
 结构、边界和细长纹理，再把 encoder 权重迁移回监督分割。
 
-具体地说，要用泽尼克多项式构造 15000 张以上的 “模糊图像 - 清晰图像” 对。
-拿 mamba_unet 训练一个重建图像的 “去噪 unet”，通过 15000 张图像充分训练它的特征提取能力，然后作为预训练模型加载给分割 unet。
+当前已实现 corrupted-to-clean 的在线自监督数据管线和训练入口，无需把破坏后的
+图像预先落盘。第一版用可配置的 Gaussian/Poisson 噪声、全局/局部模糊、
+光度扰动和遮挡训练图像恢复，再默认把 `enc1` 到 `enc4` 及 `bottleneck`
+迁移给分割模型。更符合真实光学退化的泽尼克模糊可以后续作为新的 corruption
+算子接入，但不改变 dataset、模型和训练接口。
 

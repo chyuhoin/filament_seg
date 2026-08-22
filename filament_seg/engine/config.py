@@ -57,6 +57,7 @@ class ExperimentConfig:
     focal_weight: float = 10.0
 
     pretrained_path: str | None = None
+    pretrained_scope: str | None = None
     freeze_encoder_stages: int = 0
 
     # Distillation settings.  They are harmless for non-distillation runs.

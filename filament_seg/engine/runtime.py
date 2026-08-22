@@ -23,7 +23,11 @@ def choose_device(device: str) -> torch.device:
     """Return an available torch device from a config value."""
 
     if device == "auto":
-        return torch.device("cuda:0" if torch.cuda.is_available() else "mps")
+        if torch.cuda.is_available():
+            return torch.device("cuda:0")
+        if torch.backends.mps.is_available():
+            return torch.device("mps")
+        return torch.device("cpu")
     requested = torch.device(device)
     if requested.type == "cuda" and not torch.cuda.is_available():
         raise RuntimeError(f"CUDA device requested but CUDA is not available: {device}")

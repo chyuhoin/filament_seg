@@ -1,0 +1,78 @@
+{
+  // 仅供阅读的中文注释版配置。训练时不要传本文件，实际入口使用同目录的 .json。
+  "experiment_name": "mamba_restoration", // 输出到 pretrain_runs/mamba_restoration/。
+  "model_name": "mamba_unet",             // 当前预训练入口只支持本地 LiteVMamba-UNet。
+  "notes": "corrupted-to-clean 太阳图像恢复预训练",
+
+  // 无标注图像目录；不需要 masks。
+  "train_images": "../unlabeled/train/imgs",
+  "val_images": "../unlabeled/valid/imgs",
+  "output_root": "pretrain_runs",
+
+  // 图像与模型结构。base_channels 必须与后续分割模型一致才能完整迁移 encoder。
+  "image_size": 1024,     // 所有图像 resize 后的边长。
+  "crop_size": null,      // 当前 dataset 不执行裁剪，保留完整日面；此字段暂不生效。
+  "in_channels": 1,       // 灰度太阳图。
+  "num_classes": 1,       // 恢复任务输出一个灰度通道；这里不是分割类别数。
+  "base_channels": 32,
+
+  // 优化和运行设置。
+  "epochs": 200,
+  "batch_size": 4,
+  "num_workers": 2,
+  "learning_rate": 0.0005,
+  "weight_decay": 0.05,
+  "seed": 42,
+  "device": "auto",    // 优先 CUDA，其次 MPS，最后 CPU。
+  "pin_memory": true,
+  "grad_clip_norm": 1.0,  // 梯度范数裁剪；null 或非正数表示关闭。
+
+  // 使用 clean 图像的均值/标准差，同时归一化 corrupted 与 clean。
+  // 不可分别做 per-image normalize，否则亮度/对比度 corruption 会被抵消。
+  "normalize": "per_image",
+
+  // 全图 Gaussian blur：50% 的图触发，sigma 在 0.2~1.2 像素间均匀采样。
+  // 模拟轻微失焦或分辨率下降，是工程近似，并非严格望远镜 PSF。
+  "blur_prob": 0.5,
+  "blur_sigma": [0.2, 1.2],
+
+  // 局部 Gaussian blur：独立于全图 blur，有 20% 概率触发。
+  // 被模糊矩形的面积占整图 10%~35%，sigma 复用 blur_sigma。
+  "local_blur_prob": 0.2,
+  "local_blur_ratio": [0.1, 0.35],
+
+  // 噪声：50% 概率触发；触发后 30% 用 Poisson、70% 用 Gaussian。
+  // 因而默认总样本中的有效概率约为 Poisson 15%、Gaussian 35%。
+  "noise_prob": 0.5,
+  "poisson_fraction": 0.3,
+  // Gaussian 标准差基于 [0,1] 灰度；0.01~0.05 约等于 2.55~12.75/255。
+  "noise_std": [0.01, 0.05],
+  // Poisson 有效计数尺度；值越小噪声越强。当前不应解释成实测光子数。
+  "poisson_peak": [30.0, 100.0],
+
+  // 光度扰动：30% 概率同时改变亮度和对比度。
+  "jitter_prob": 0.3,
+  "brightness": [0.8, 1.2], // 整体亮度乘数，约为 -20% 到 +20%。
+  "contrast": [0.8, 1.2],   // 围绕图像均值改变对比度。
+
+  // 矩形遮挡：50% 概率触发，两个矩形合计期望覆盖 5%~25% 面积。
+  // 遮挡处填 clean 图像均值，而非纯黑，减少模型识别黑块边缘的捷径。
+  "mask_prob": 0.5,
+  "mask_ratio": [0.05, 0.25],
+  "mask_count": 2,
+
+  // 条带遮挡：20% 概率触发；生成两条横向或纵向条带。
+  // 每条宽度占对应图像边长的 1%~5%。
+  "stripe_prob": 0.2,
+  "stripe_width_ratio": [0.01, 0.05],
+  "stripe_count": 2,
+
+  // total = 1.0*L1 + 0.5*Sobel-edge-L1 + 0.2*Laplacian-L1。
+  "l1_weight": 1.0,
+  "edge_weight": 0.5,
+  "laplacian_weight": 0.2,
+
+  // 第 1 轮、最后一轮及每 10 轮保存三组 clean/corrupted/reconstruction。
+  "sample_interval": 10,
+  "sample_count": 3
+}

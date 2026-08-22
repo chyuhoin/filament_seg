@@ -18,6 +18,7 @@ env/
 # Experiment outputs
 /runs/
 /runs-*/
+/pretrain_runs/
 /outputs/
 /checkpoints/
 /predictions/

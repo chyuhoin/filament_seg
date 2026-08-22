@@ -70,6 +70,50 @@ def load_swin_mae_into_swin_unet(model: nn.Module, checkpoint_path: str | Path) 
     )
 
 
+def load_mamba_restoration_weights(
+    model: nn.Module, checkpoint_path: str | Path, scope: str = "encoder"
+) -> int:
+    """Load restoration-pretrained LiteVMamba-UNet weights.
+
+    ``encoder`` is the recommended transfer boundary and includes ``enc1``
+    through ``enc4`` plus ``bottleneck``.  ``encoder_decoder`` is available for
+    an explicit ablation and loads every shape-compatible tensor except the
+    restoration head.
+    """
+
+    checkpoint_state = load_checkpoint_state(checkpoint_path)
+    model_state = model.state_dict()
+    encoder_prefixes = ("enc1.", "enc2.", "enc3.", "enc4.", "bottleneck.")
+
+    if scope == "encoder":
+        eligible = {
+            key: value for key, value in checkpoint_state.items() if key.startswith(encoder_prefixes)
+        }
+    elif scope == "encoder_decoder":
+        eligible = {key: value for key, value in checkpoint_state.items() if not key.startswith("head.")}
+    else:
+        raise ValueError(
+            f"Unknown Mamba pretrained_scope={scope!r}; expected 'encoder' or 'encoder_decoder'"
+        )
+
+    matching = OrderedDict(
+        (key, value)
+        for key, value in eligible.items()
+        if key in model_state and model_state[key].shape == value.shape
+    )
+    if not matching:
+        raise ValueError(
+            f"No compatible Mamba restoration tensors found in {checkpoint_path} for scope={scope!r}"
+        )
+
+    model.load_state_dict(matching, strict=False)
+    print(
+        f"Loaded {len(matching)} Mamba restoration tensors from {checkpoint_path} "
+        f"with scope={scope}"
+    )
+    return len(matching)
+
+
 def freeze_swin_encoder_stages(model: nn.Module, num_stages: int) -> None:
     """Freeze the first ``num_stages`` encoder stages of a Swin-UNet model."""
 
