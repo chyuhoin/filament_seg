@@ -21,6 +21,6 @@
   "weight_decay": 0.05,
   "augment_train": true,
   "normalize": "per_image",
-  "pretrained_path": "pretrain_runs/mamba_restoration/best.pth",
+  "pretrained_path": "pretrain_runs/mamba_restoration/latest.pth",
   "pretrained_scope": "encoder"
 }

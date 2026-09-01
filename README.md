@@ -18,7 +18,8 @@ python scripts/train_experiment.py --config configs/baselines/unet.json
   因此先作为未完成实验保留，不把它当成有效改进结论。
 
 **重点**：当前 `mamba_unet` 是本地轻量实现：保留 Mamba-UNet 的二维方向扫描思想，但是不依赖 `mamba_ssm` 或 `causal-conv1d` CUDA 扩展。
-它的正式名称应该叫 `LiteVMamba-Unet`，不是标准 Mamba-Unet。它的结构是这样的：
+它的正式名称应该叫 `LiteVMamba-Unet`，不是标准 Mamba-Unet。自监督预训练 + 监督微调（restoration pretrain → 分割微调）路线
+目前已跑通，并把分割 val IoU 从纯监督的 0.737 提升到 **0.745**（见下“当前本地结果”）。它的结构是这样的：
 
 ```
 enc1: DoubleConv
@@ -198,7 +199,9 @@ loss 由 BCE、Dice 和 Focal 组合而成；权重主要用于尺度校准，�
 
 | 实验 | best val IoU | prediction IoU | 备注 |
 | --- | ---: | ---: | --- |
-| Mamba-UNet | 0.7374 | 0.7253 | 当前最值得继续做预训练的方向。 |
+| Mamba-UNet + restoration 预训练 | **0.7446** | 0.7361 | 训练 120 轮、10 块小掩蔽的预训练模型（`mamba_restoration`）+ 监督微调，当前最佳。 |
+| Mamba-UNet + restoration 预训练 | 0.7424 | 0.7262 | 训练 50 轮、2 块小掩蔽的预训练模型（`mamba_restoration-1`）+ 监督微调，是前者的早期对比版本。 |
+| Mamba-UNet | 0.7374 | 0.7253 | 纯监督，不加预训练。 |
 | Attention U-Net | 0.7295 | 0.7155 | 接近 U-Net。 |
 | U-Net | 0.7280 | 0.7204 | 强 baseline，后续预训练必须和它公平比较。 |
 | Swin-UNet + MAE | 0.6914 | 0.6864 | 预训练收益有限，可能和预训练任务/patch 尺度不匹配有关。 |
@@ -206,17 +209,37 @@ loss 由 BCE、Dice 和 Focal 组合而成；权重主要用于尺度校准，�
 | DeepLabV3 | 0.6061 | 0.5937 | 明显较弱。 |
 | ConvNeXt U-Net | 0.0000 | 0.0000 | 未解决的背景塌缩案例。 |
 
-以上所有实验均使用自制数据增强和优化后的 IoU，与数据集论文里的结果不能直接对比。数据集提出者的论文里给到 U-Net 的 IoU 是0.69左右，没有使用数据增强。
+以上所有实验均使用自制数据增强和优化后的 IoU，与数据集论文里的结果不能直接对比。数据集提出者的论文里给到 U-Net 的 IoU 是0.67左右，没有使用数据增强。
+
+对比说明：三个 Mamba-UNet 入口使用同一个训练流程，纯监督 baseline 的 best val IoU 为 0.7374。接入 restoration 自监督预训练后再微调，两个版本都稳定超过纯监督：
+微调阶段配置均加载 `pretrained_scope=encoder`、`freeze_encoder_stages=0`，其他超参数与纯监督实验一致（`image_size=1024`、`base_channels=32`、`learning_rate=0.001`、350 epochs）。
+
+自监督预训练进度：第一版（`mamba_restoration-1`，2 块小掩蔽）只训到 50 轮就停，best val restoration loss 0.0191；最终版（`mamba_restoration`，10 块小掩蔽）训练满 120 轮，best val restoration loss 0.0162，明显更低。
+微调结论与预训练掩蔽配置对应：最终版（10 块小掩蔽）微调后的 best val IoU 0.7446 高于第一版（2 块小掩蔽）的 0.7424，掩蔽数量更多、预训练更充分的版本微调效果更好。
+
+消融结果：
+| 实验 | best val IoU | prediction IoU | 备注 |
+| --- | ---: | ---: | --- |
+| 原始 U-Net | 0.67 | 0.67 | 来自提出该数据集的原始论文 |
+| + 优化 IoU | 0.702 | 0.694 | 组合 iou，bce + dice + focal |
+| + 数据增强 | 0.728 | 0.720 | 上下左右翻转、高斯模糊、旋转、对比度 |
+| + 类 Mamba 模块 | 0.737 | 0.725 | 不是真的 mamba-unet |
+| + d大规模预训练 | 0.7446 | 0.7361 | 25000 张图片，设置掩蔽+模糊+噪声+扰动等自监督任务，训练 120 轮的预训练模型 + 监督微调，当前最佳。 |
 
 ## 自监督预训练方向
 
-短期重点是给 `mamba_unet` 做自监督预训练，因为实验已经证明 Swin-MAE 的粗粒度
-patch 重建有问题。更合理的路线是让 Mamba encoder 在无标注太阳图像上学习高分辨率
-结构、边界和细长纹理，再把 encoder 权重迁移回监督分割。
+Swin-MAE 的粗粒度 patch 重建收益有限，已经证明不是 Mamba 路线的最优预训练。更合理的路线是让 Mamba encoder 在无标注太阳图像上学习高分辨率
+结构、边界和细长纹理，再把 encoder 权重迁移回监督分割——这条路线已跑通，见上“当前本地结果”中 Mamba-UNet + restoration 预训练两行。
 
 当前已实现 corrupted-to-clean 的在线自监督数据管线和训练入口，无需把破坏后的
 图像预先落盘。第一版用可配置的 Gaussian/Poisson 噪声、全局/局部模糊、
 光度扰动和遮挡训练图像恢复，再默认把 `enc1` 到 `enc4` 及 `bottleneck`
-迁移给分割模型。更符合真实光学退化的泽尼克模糊可以后续作为新的 corruption
-算子接入，但不改变 dataset、模型和训练接口。
+迁移给分割模型。
+
+实验中发现预训练 corruption 强度需要与细长暗条结构匹配：训练 120 轮的最终版
+（`mamba_restoration`，`mask_count=10`、`mask_ratio=[0.01,0.025]`、噪声强度
+`noise_std=[0.002,0.01]`）比只训 50 轮的早期版本（`mamba_restoration-1`，
+`mask_count=2`、`mask_ratio=[0.0025,0.005]`）得到更低的 restoration loss，
+且微调后的分割 val IoU 更高。更符合真实光学退化的泽尼克模糊可以后续作为新的
+corruption 算子接入，但不改变 dataset、模型和训练接口。
 
